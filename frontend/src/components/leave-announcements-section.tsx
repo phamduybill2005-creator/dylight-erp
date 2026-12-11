@@ -17,6 +17,7 @@ import {
   countDepartmentMembers,
   countTargetRecipients,
   formatAnnouncementDuration,
+  formatAnnouncementSendResult,
   mergeDepartmentOptions,
 } from "@/lib/leave-announcements";
 import { isDirector } from "@/lib/roles";
@@ -144,11 +145,7 @@ export default function LeaveAnnouncementsSection({
       });
       onCreated(created);
       const count = created.notified_count ?? recipientCount;
-      setSuccessMsg(
-        count > 0
-          ? `Đã đăng thông báo nghỉ phép chung và gửi thông báo tới ${count} nhân sự.`
-          : "Đã đăng thông báo nghỉ phép chung.",
-      );
+      setSuccessMsg(formatAnnouncementSendResult(count, created.zalo));
       setTitle("");
       setFromDate("");
       setToDate("");

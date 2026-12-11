@@ -107,3 +107,27 @@ test("announcement API methods hit expected endpoints with auth", async () => {
   assert.equal(requests[2].method, "DELETE");
 });
 
+test("formatAnnouncementSendResult reports ERP and Zalo delivery states accurately", () => {
+  const { formatAnnouncementSendResult } = loadTypeScript("src/lib/leave-announcements.ts");
+  assert.match(
+    formatAnnouncementSendResult(12, { status: "sent" }),
+    /12 nhân sự.*gửi thông báo vào nhóm Zalo/,
+  );
+  assert.match(
+    formatAnnouncementSendResult(5, { status: "skipped", reason: "disabled" }),
+    /Zalo đang tắt/,
+  );
+  assert.match(
+    formatAnnouncementSendResult(5, { status: "skipped", reason: "group_not_configured" }),
+    /Chưa cấu hình nhóm Zalo/,
+  );
+  assert.match(
+    formatAnnouncementSendResult(5, { status: "failed", reason: "send_failed" }),
+    /không gửi lại để tránh trùng/,
+  );
+  assert.equal(
+    formatAnnouncementSendResult(0),
+    "Đã đăng thông báo nghỉ phép chung trên ERP.",
+  );
+});
+

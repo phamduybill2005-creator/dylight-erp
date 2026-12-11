@@ -101,3 +101,27 @@ export function formatAnnouncementDuration(
   return `${item.days} ngày (${typeLabel})`;
 }
 
+export function formatAnnouncementSendResult(
+  notifiedCount: number,
+  zalo?: { status: "sent" | "failed" | "skipped"; reason?: string },
+): string {
+  const erp =
+    notifiedCount > 0
+      ? `Đã đăng thông báo nghỉ phép chung và gửi trên ERP tới ${notifiedCount} nhân sự.`
+      : "Đã đăng thông báo nghỉ phép chung trên ERP.";
+  if (!zalo) return erp;
+  if (zalo.status === "sent") {
+    return `${erp} Đã gửi thông báo vào nhóm Zalo.`;
+  }
+  if (zalo.status === "skipped") {
+    const reasons: Record<string, string> = {
+      disabled: "Zalo đang tắt; chỉ lưu trên ERP.",
+      group_not_configured: "Chưa cấu hình nhóm Zalo; chỉ lưu trên ERP.",
+      company_not_configured: "Công ty chưa được cấu hình Zalo; chỉ lưu trên ERP.",
+    };
+    const explanation = reasons[zalo.reason || ""];
+    if (explanation) return `${erp} ${explanation}`;
+  }
+  return `${erp} Chưa xác nhận được tin Zalo; không gửi lại để tránh trùng.`;
+}
+

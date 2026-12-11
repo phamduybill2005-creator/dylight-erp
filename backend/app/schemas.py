@@ -1022,6 +1022,7 @@ class LeaveAnnouncementOut(BaseModel):
 
 class LeaveAnnouncementCreatedOut(LeaveAnnouncementOut):
     notified_count: int = 0
+    zalo: dict[str, str]
 
 
 # ------------------------- EQUIPMENT (thiết bị) -------------------------

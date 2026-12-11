@@ -4,22 +4,31 @@ Chạy từ backend:
     python -m unittest tests.test_leave_announcements -v
 """
 import os
+import json
 import unittest
-from datetime import date
+from datetime import date, timedelta
 
 os.environ["DATABASE_URL"] = "sqlite+pysqlite:///:memory:"
 os.environ["DEBUG"] = "true"
+os.environ["ZALO_ENABLED"] = "false"
 
+import httpx
+from cryptography.fernet import Fernet
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 from sqlalchemy.pool import StaticPool
 
+from app.config import Settings
 from app.database import Base, get_db
 from app.deps import get_current_user
 from app.models import Company, LeaveAnnouncement, Notification, User, UserRole
 from app.routers import leave
+from app.services.leave_zalo_service import LeaveZaloService
+from app.services.zalo_oauth_service import ZaloOAuthService
+from app.services.zalo_repository import utc_now
+from app.zalo_models import ZaloOACredential
 
 
 class LeaveAnnouncementsTests(unittest.TestCase):
@@ -266,3 +275,166 @@ class LeaveAnnouncementsTests(unittest.TestCase):
         self.current_user = self.director
         self.assertEqual(self.client.delete("/leave/announcements/99999").status_code, 404)
         self.assertEqual(self.client.delete(f"/leave/announcements/{other_ann.id}").status_code, 404)
+
+
+class LeaveAnnouncementZaloTests(unittest.TestCase):
+    def setUp(self):
+        self.engine = create_engine(
+            "sqlite+pysqlite:///:memory:",
+            connect_args={"check_same_thread": False},
+            poolclass=StaticPool,
+        )
+        Base.metadata.create_all(self.engine)
+        self.sessions = sessionmaker(bind=self.engine, expire_on_commit=False)
+        self.db = self.sessions()
+
+        self.company = Company(name="Dosco", code="DOSCO-ZALO")
+        self.db.add(self.company)
+        self.db.flush()
+
+        self.director = User(
+            company_id=self.company.id,
+            email="director@example.com",
+            full_name="Giám Đốc",
+            role=UserRole.DIRECTOR,
+            hashed_password="unused",
+        )
+        self.staff = User(
+            company_id=self.company.id,
+            email="staff@example.com",
+            full_name="Nhân Viên BIM",
+            role=UserRole.FIELD_STAFF,
+            department="Phòng BIM",
+            hashed_password="unused",
+        )
+        self.db.add_all([self.director, self.staff])
+        self.db.commit()
+
+        self.config = Settings(
+            _env_file=None,
+            ZALO_ENABLED=True,
+            ZALO_COMPANY_ID=self.company.id,
+            ZALO_APP_ID="123456",
+            ZALO_OA_ID="987654",
+            ZALO_APP_SECRET="synthetic-secret",
+            ZALO_TOKEN_ENCRYPTION_KEY=Fernet.generate_key().decode(),
+            ZALO_GMF_GROUP_ID="synthetic-group",
+        )
+        self.requests = []
+        self.handler = self._ok_response
+        self.http = httpx.Client(transport=httpx.MockTransport(self._dispatch))
+        self.oauth = ZaloOAuthService(self.db, self.config, self.http)
+        repo = self.oauth.repository()
+        self.db.add(
+            ZaloOACredential(
+                company_id=self.company.id,
+                app_id="123456",
+                oa_id="987654",
+                **repo._token_values(
+                    "synthetic-access", "synthetic-refresh", utc_now() + timedelta(hours=1)
+                ),
+            )
+        )
+        self.db.commit()
+
+        app = FastAPI()
+        app.include_router(leave.router)
+        app.dependency_overrides[get_db] = lambda: self.db
+        app.dependency_overrides[get_current_user] = lambda: self.director
+        app.dependency_overrides[leave.get_leave_zalo_service] = lambda: LeaveZaloService(self.oauth)
+        self.client = TestClient(app, raise_server_exceptions=False)
+
+    def tearDown(self):
+        self.client.close()
+        self.http.close()
+        self.db.close()
+        self.engine.dispose()
+
+    def _dispatch(self, request):
+        with self.sessions() as check_db:
+            self.assertGreater(check_db.query(LeaveAnnouncement).count(), 0)
+            self.assertGreater(check_db.query(Notification).count(), 0)
+        self.requests.append(request)
+        return self.handler(request)
+
+    def _ok_response(self, request):
+        self.assertEqual(request.url.path, "/v3.0/oa/group/message")
+        self.assertEqual(request.headers["access_token"], "synthetic-access")
+        return httpx.Response(
+            200,
+            json={"error": 0, "data": {"message_id": "msg-1", "group_id": "synthetic-group"}},
+        )
+
+    def test_announcement_sends_formatted_zalo_group_message_after_commit(self):
+        res = self.client.post(
+            "/leave/announcements",
+            json={
+                "title": "Nghỉ lễ 30/4 - 1/5",
+                "from_date": "2026-04-30",
+                "to_date": "2026-05-01",
+                "leave_type": "FULL",
+                "target_scope": "DEPARTMENTS",
+                "departments": ["Phòng BIM"],
+                "note": "Bàn giao trước khi nghỉ",
+            },
+        )
+        self.assertEqual(res.status_code, 201, res.text)
+        body = res.json()
+        self.assertEqual(body["zalo"], {"status": "sent"})
+        self.assertEqual(body["notified_count"], 1)
+        self.assertEqual(len(self.requests), 1)
+        sent_payload = json.loads(self.requests[0].content)
+        expected_text = (
+            "[THÔNG BÁO NGHỈ PHÉP CHUNG DOSCO]\n\n"
+            "Phạm vi: Phòng BIM\n"
+            "Tiêu đề: Nghỉ lễ 30/4 - 1/5\n"
+            "Từ ngày: 30/04/2026\n"
+            "Đến ngày: 01/05/2026\n"
+            "Thời gian nghỉ: Cả ngày\n"
+            "Ghi chú: Bàn giao trước khi nghỉ\n"
+            "Người gửi: Giám Đốc\n\n"
+            "Xem lịch nghỉ: https://erp.dosco.vn/leave"
+        )
+        self.assertEqual(
+            sent_payload,
+            {"recipient": {"group_id": "synthetic-group"}, "message": {"text": expected_text}},
+        )
+
+    def test_zalo_timeout_preserves_erp_announcement_without_secret_leak(self):
+        def timeout(request):
+            raise httpx.ReadTimeout("synthetic-access", request=request)
+
+        self.handler = timeout
+        res = self.client.post(
+            "/leave/announcements",
+            json={
+                "title": "Nghỉ mát toàn công ty",
+                "from_date": "2026-07-10",
+                "to_date": "2026-07-12",
+                "leave_type": "FULL",
+                "target_scope": "COMPANY",
+                "departments": [],
+            },
+        )
+        self.assertEqual(res.status_code, 201, res.text)
+        self.assertEqual(res.json()["zalo"], {"status": "failed", "reason": "send_failed"})
+        self.assertEqual(self.db.query(LeaveAnnouncement).count(), 1)
+        self.assertNotIn("synthetic-access", res.text)
+        self.assertNotIn("synthetic-secret", res.text)
+
+    def test_disabled_zalo_skips_http_while_saving_announcement(self):
+        self.config.ZALO_ENABLED = False
+        res = self.client.post(
+            "/leave/announcements",
+            json={
+                "title": "Nghỉ bù",
+                "from_date": "2026-08-01",
+                "to_date": "2026-08-01",
+                "leave_type": "MORNING",
+                "target_scope": "COMPANY",
+                "departments": [],
+            },
+        )
+        self.assertEqual(res.status_code, 201, res.text)
+        self.assertEqual(res.json()["zalo"], {"status": "skipped", "reason": "disabled"})
+        self.assertEqual(self.requests, [])

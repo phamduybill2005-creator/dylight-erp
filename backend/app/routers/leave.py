@@ -348,6 +348,7 @@ def create_leave_announcement(
     payload: LeaveAnnouncementCreate,
     db: Session = Depends(get_db),
     current: User = Depends(require_roles(UserRole.DIRECTOR)),
+    zalo: LeaveZaloService = Depends(get_leave_zalo_service),
 ):
     """Chỉ Giám đốc & Admin được gửi thông báo lịch nghỉ phép chung cho cả công ty hoặc từng phòng ban."""
     title = " ".join((payload.title or "").split())
@@ -442,8 +443,13 @@ def create_leave_announcement(
     )
     publish(current.company_id, "leave")
 
+    # Snapshot before OAuth can rollback/expire the ORM session on provider failure.
     saved = LeaveAnnouncementOut.model_validate(rec)
-    return LeaveAnnouncementCreatedOut(**saved.model_dump(), notified_count=sent_count)
+    return LeaveAnnouncementCreatedOut(
+        **saved.model_dump(),
+        notified_count=sent_count,
+        zalo=zalo.send_announcement(saved),
+    )
 
 
 @router.delete("/announcements/{announcement_id}")

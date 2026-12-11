@@ -517,10 +517,13 @@ export const api = {
     request<LeaveRequest[]>("/leave/student-week-schedule", { method: "POST", body: JSON.stringify(payload) }),
   leaveAnnouncements: () => request<LeaveAnnouncement[]>("/leave/announcements"),
   createLeaveAnnouncement: (payload: LeaveAnnouncementCreatePayload) =>
-    request<LeaveAnnouncement & { notified_count?: number }>("/leave/announcements", {
-      method: "POST",
-      body: JSON.stringify(payload),
-    }),
+    request<LeaveAnnouncement & { notified_count?: number; zalo?: { status: "sent" | "failed" | "skipped"; reason?: string } }>(
+      "/leave/announcements",
+      {
+        method: "POST",
+        body: JSON.stringify(payload),
+      },
+    ),
   deleteLeaveAnnouncement: (id: number) =>
     request<{ message: string }>(`/leave/announcements/${id}`, { method: "DELETE" }),
 
