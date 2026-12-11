@@ -151,6 +151,89 @@ class TimesheetPermissionTests(unittest.TestCase):
         self._login(self.staff_a)
         self.assertEqual(self._post(self.item_b).status_code, 200)
 
+    def test_logging_hours_keeps_worker_assigned_after_hours_are_cleared(self):
+        self._login(self.director)
+        self.assertEqual(self._post(self.item_b, user_id=self.staff_a.id).status_code, 200)
+        with self.sessions() as db:
+            self.assertIn(self.staff_a.id, db.get(ProjectItem, self.item_b).worker_ids)
+
+        self._login(self.staff_a)
+        self.assertEqual(self._post(self.item_b, hours=0).status_code, 200)
+        self.assertEqual(self._post(self.item_b, hours=3).status_code, 200)
+
+    def test_logging_zero_hours_does_not_assign_a_worker(self):
+        self._login(self.director)
+        self.assertEqual(self._post(self.item_b, hours=0, user_id=self.staff_a.id).status_code, 200)
+        with self.sessions() as db:
+            self.assertNotIn(self.staff_a.id, db.get(ProjectItem, self.item_b).worker_ids)
+
+    def test_logging_hours_tolerates_assignment_created_by_another_session(self):
+        self._login(self.director)
+        with self.sessions() as stale_db:
+            stale_item = stale_db.get(ProjectItem, self.item_b)
+            self.assertEqual(stale_item.worker_ids, [])
+            with self.sessions() as other_db:
+                other_item = other_db.get(ProjectItem, self.item_b)
+                other_item.workers.append(other_db.get(User, self.staff_a.id))
+                other_db.commit()
+
+            def use_stale_db():
+                yield stale_db
+
+            self.app.dependency_overrides[get_db] = use_stale_db
+            response = self._post(self.item_b, user_id=self.staff_a.id)
+            self.assertEqual(response.status_code, 200, response.text)
+        with self.sessions() as db:
+            self.assertEqual(db.get(ProjectItem, self.item_b).worker_ids, [self.staff_a.id])
+            self.assertEqual(float(db.query(Timesheet).one().hours), 4)
+
+    def test_backfill_restores_legacy_worker_without_changing_hours(self):
+        from app.services.project_item_workers import backfill_project_item_workers
+
+        self._seed_hours(self.staff_a, self.item_b, hours=5)
+        with self.sessions() as db:
+            self.assertEqual(backfill_project_item_workers(db), 1)
+            db.commit()
+            self.assertEqual(backfill_project_item_workers(db), 0)
+            db.commit()
+        with self.sessions() as db:
+            self.assertEqual(db.get(ProjectItem, self.item_b).worker_ids, [self.staff_a.id])
+            self.assertEqual(float(db.query(Timesheet).one().hours), 5)
+
+        self._login(self.staff_a)
+        self.assertEqual(self._post(self.item_b, hours=6).status_code, 200)
+        self.assertEqual(self._post(self.item_b, user_id=self.staff_b.id).status_code, 403)
+
+    def test_backfill_skips_zero_hours_deleted_items_and_invalid_scope(self):
+        from app.services.project_item_workers import backfill_project_item_workers
+
+        self._seed_hours(self.staff_a, self.item_b, hours=0)
+        self._seed_hours(self.staff_a, self.item_free)
+        with self.sessions() as db:
+            db.get(ProjectItem, self.item_free).is_deleted = True
+            company = Company(name="Other company", code="OTHER-TS")
+            db.add(company)
+            db.flush()
+            foreign_item = ProjectItem(
+                company_id=company.id, project_id=self.project_id, name="Foreign task",
+            )
+            other_project = Project(company_id=self.company_id, code="P-02", name="Other project")
+            db.add_all([foreign_item, other_project])
+            db.flush()
+            db.add_all([
+                Timesheet(company_id=self.company_id, user_id=self.staff_a.id,
+                          project_id=self.project_id, project_item_id=foreign_item.id,
+                          work_date=date.fromisoformat(self.work_date), hours=4),
+                Timesheet(company_id=self.company_id, user_id=self.staff_a.id,
+                          project_id=other_project.id, project_item_id=self.item_a,
+                          work_date=date.fromisoformat(self.work_date), hours=4),
+            ])
+            db.commit()
+            self.assertEqual(backfill_project_item_workers(db), 0)
+            db.commit()
+        with self.sessions() as db:
+            self.assertTrue(all(not item.worker_ids for item in db.query(ProjectItem).all()))
+
     # --------- Nhân viên: bị chặn phần của người khác ---------
 
     def test_staff_cannot_log_on_another_persons_item(self):

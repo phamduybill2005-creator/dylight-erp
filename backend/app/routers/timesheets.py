@@ -15,7 +15,7 @@ from decimal import Decimal
 
 from fastapi import APIRouter, Depends, HTTPException, Response
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, text
 from sqlalchemy.orm import Session
 
 from app.audit import date_vi, hours_vi, log_activity
@@ -191,6 +191,14 @@ def upsert_timesheet(
         db.add(rec)
     rec.hours = payload.hours
     rec.note = payload.note
+    # Accepted hours establish participation. Persist it so the person shown in
+    # the progress table keeps their own-hour permission across weeks/clears.
+    if item is not None:
+        db.execute(text("""
+            INSERT INTO project_item_workers (project_item_id, user_id)
+            VALUES (:item_id, :user_id)
+            ON CONFLICT (project_item_id, user_id) DO NOTHING
+        """), {"item_id": item.id, "user_id": target_uid})
     db.commit()
     if log_prefix and (old_hours is None or Decimal(str(old_hours)) != Decimal(str(payload.hours))):
         log_activity(db, current, "timesheet.edit_other", "project", proj.id,

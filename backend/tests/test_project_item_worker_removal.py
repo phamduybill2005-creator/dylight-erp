@@ -216,6 +216,18 @@ class RemoveItemWorkerTests(unittest.TestCase):
         self.assertEqual(self._hours_rows(self.item_id), 0)      # đầu việc bị gỡ
         self.assertEqual(self._hours_rows(self.other_item_id), 1)  # đầu việc khác còn nguyên
 
+    def test_startup_backfill_does_not_restore_a_removed_worker(self):
+        from app.services.project_item_workers import backfill_project_item_workers
+
+        self.assertEqual(self._remove(self.helper.id).status_code, 200)
+        with self.sessions() as db:
+            backfill_project_item_workers(db)
+            db.commit()
+
+        self.assertNotIn(self.helper.id, self._worker_ids())
+        self.assertEqual(self._hours_rows(self.item_id), 0)
+        self.assertIn(self.helper.id, self._worker_ids(self.other_item_id))
+
     def test_remove_is_idempotent(self):
         """Gỡ người không nằm trong danh sách -> vẫn 200, không nổ lỗi."""
         self.current = self.admin

@@ -343,6 +343,24 @@ def _ensure_schema() -> None:
 _ensure_schema()
 
 
+def _backfill_project_item_workers() -> None:
+    """Preserve people already shown in task progress from their legacy hours."""
+    from app.database import SessionLocal
+    from app.services.project_item_workers import backfill_project_item_workers
+
+    try:
+        with SessionLocal() as db:
+            added = backfill_project_item_workers(db)
+            db.commit()
+            if added:
+                print(f"[backfill-item-workers] restored {added} task participants")
+    except Exception as error:  # noqa: BLE001 — keep the startup backfill retryable
+        print(f"[backfill-item-workers] skipped: {error}")
+
+
+_backfill_project_item_workers()
+
+
 def _backfill_client_hours_months() -> None:
     """Time khách hàng trước đây là MỘT số cho cả dự án (projects.client_hours). Nay nhập
     THEO THÁNG (bảng project_client_hours_month) và tổng các tháng ghi ngược về cột cũ.
