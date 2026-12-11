@@ -14,6 +14,7 @@ import {
   ChevronLeftIcon, ChevronRightIcon, MagnifyingGlassIcon,
 } from "@heroicons/react/24/outline";
 import AppShell from "@/components/app-shell";
+import LeaveAnnouncementsSection from "@/components/leave-announcements-section";
 import { LeaveWithdrawButton, canWithdrawLeave } from "@/components/leave-withdraw-button";
 import FilterBar, { NO_FILTERS, splitDepts, type Filters } from "@/components/filter-bar";
 import { api } from "@/lib/api";
@@ -22,7 +23,7 @@ import { latestLeaveStartDate, validateLeaveStartDate } from "@/lib/leave-submis
 import { isManagerUp, isDirector } from "@/lib/roles";
 import { formatDate, todayLocal } from "@/lib/format";
 import { lateArrivalLabel, validateArrivalTime } from "@/lib/attendance-reconciliation";
-import type { LeaveRequest, LeaveStatus, User } from "@/lib/types";
+import type { Department, LeaveAnnouncement, LeaveRequest, LeaveStatus, User } from "@/lib/types";
 
 // Danh sách LÝ DO nghỉ phép cố định — người xin nghỉ chỉ được chọn 1 trong các mục này.
 // LƯU Ý: "ĐI HỌC" phải viết HOA — bên dưới có bộ lọc ẩn các đơn tự sinh từ
@@ -105,6 +106,8 @@ function LeaveContent() {
   const [pending, setPending] = useState<LeaveRequest[]>([]);
   const [approvedByMe, setApprovedByMe] = useState<LeaveRequest[]>([]);   // đơn CHÍNH TÔI đã duyệt
   const [users, setUsers] = useState<User[]>([]);   // để ánh xạ nhân viên -> phòng ban khi lọc
+  const [departments, setDepartments] = useState<Department[]>([]);
+  const [announcements, setAnnouncements] = useState<LeaveAnnouncement[]>([]);
   const [filters, setFilters] = useStickyState<Filters>("leave.filters", NO_FILTERS);
 
   // --- Quản lý xem tất cả đơn đã duyệt: theo Tuần hoặc Tháng ---
@@ -199,7 +202,11 @@ function LeaveContent() {
         const tasks: Promise<unknown>[] = [
           api.myLeaves().then(setMine).catch(() => {}),
           api.users().then(setUsers).catch(() => {}),   // cho bộ lọc phòng ban
+          api.leaveAnnouncements().then(setAnnouncements).catch(() => {}),
         ];
+        if (isDirector(u.role)) {
+          tasks.push(api.departments().then(setDepartments).catch(() => {}));
+        }
         if (isManagerUp(u.role)) {
           tasks.push(api.leaveList("PENDING").then(setPending).catch(() => {}));
           tasks.push(api.leavesDecidedByMe().then(setApprovedByMe).catch(() => {}));
@@ -215,6 +222,7 @@ function LeaveContent() {
   useAutoRefresh(() => {
     if (!me) return;
     api.myLeaves().then(setMine).catch(() => {});
+    api.leaveAnnouncements().then(setAnnouncements).catch(() => {});
     if (isManagerUp(me.role)) {
       api.leaveList("PENDING").then(setPending).catch(() => {});
       api.leavesDecidedByMe().then(setApprovedByMe).catch(() => {});
@@ -424,6 +432,17 @@ function LeaveContent() {
         </section>
       )}
 
+      {!isDirector(me.role) && (
+        <LeaveAnnouncementsSection
+          me={me}
+          users={users}
+          departments={departments}
+          announcements={announcements}
+          onCreated={(created) => setAnnouncements((prev) => [created, ...prev])}
+          onDeleted={(id) => setAnnouncements((prev) => prev.filter((item) => item.id !== id))}
+        />
+      )}
+
       <button type="button" onClick={() => setRequestFormOpen((open) => !open)} className="mt-4 flex min-h-12 w-full items-center justify-center gap-2 rounded-xl bg-steel px-4 text-sm font-bold text-white shadow-card lg:hidden" aria-expanded={requestFormOpen}>
         <PaperAirplaneIcon className="h-4 w-4" /> {requestFormOpen ? "Đóng biểu mẫu" : "Tạo đơn mới"}
       </button>
@@ -505,6 +524,18 @@ function LeaveContent() {
           </button>
         </div>
       </form>
+
+      {/* Thông báo nghỉ phép chung — phần riêng cho Giám đốc & Admin */}
+      {isDirector(me.role) && (
+        <LeaveAnnouncementsSection
+          me={me}
+          users={users}
+          departments={departments}
+          announcements={announcements}
+          onCreated={(created) => setAnnouncements((prev) => [created, ...prev])}
+          onDeleted={(id) => setAnnouncements((prev) => prev.filter((item) => item.id !== id))}
+        />
+      )}
 
       {/* Đơn của tôi */}
       <h2 className="mt-6 mb-2 text-sm font-bold text-ink">Đơn của tôi</h2>

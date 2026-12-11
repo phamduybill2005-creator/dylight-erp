@@ -986,6 +986,41 @@ class LeaveRequest(Base):
 
 
 # --------------------------------------------------------------------------
+# 14b. LEAVE_ANNOUNCEMENTS — thông báo / lịch nghỉ phép chung (Giám đốc & Admin)
+#      Áp dụng cho cả công ty hoặc một/nhiều phòng ban cụ thể.
+# --------------------------------------------------------------------------
+class LeaveAnnouncement(Base):
+    __tablename__ = "leave_announcements"
+
+    id: Mapped[int] = mapped_column(primary_key=True)
+    company_id: Mapped[int] = mapped_column(ForeignKey("companies.id"), index=True)
+    created_by_id: Mapped[int] = mapped_column(ForeignKey("users.id"), index=True)
+    title: Mapped[str] = mapped_column(String(255))
+    from_date: Mapped[date] = mapped_column(Date, index=True)
+    to_date: Mapped[date] = mapped_column(Date, index=True)
+    leave_type: Mapped[str] = mapped_column(String(50), default="FULL")
+    target_scope: Mapped[str] = mapped_column(String(20), default="COMPANY")  # COMPANY | DEPARTMENTS
+    departments: Mapped[list[str]] = mapped_column(JSON, default=list)
+    note: Mapped[str | None] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=vn_now, server_default=func.now())
+
+    created_by: Mapped["User | None"] = relationship("User", foreign_keys=[created_by_id])
+
+    @property
+    def created_by_name(self) -> str | None:
+        return self.created_by.full_name if self.created_by else None
+
+    @property
+    def days(self) -> float:
+        if not (self.from_date and self.to_date):
+            return 0
+        diff = (self.to_date - self.from_date).days + 1
+        if diff == 1 and self.leave_type in ("MORNING", "AFTERNOON"):
+            return 0.5
+        return float(diff)
+
+
+# --------------------------------------------------------------------------
 # 16. EQUIPMENT + EQUIPMENT_LOGS — sổ thiết bị/máy móc & nhật ký điều động
 # --------------------------------------------------------------------------
 class Equipment(Base):

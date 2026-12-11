@@ -993,6 +993,37 @@ class StudentWeekSchedulePayload(BaseModel):
     days: list[StudentDaySchedule]
 
 
+class LeaveAnnouncementCreate(BaseModel):
+    title: str = Field(min_length=1, max_length=255)
+    from_date: date
+    to_date: date
+    leave_type: str = "FULL"        # FULL | MORNING | AFTERNOON
+    target_scope: str = "COMPANY"   # COMPANY | DEPARTMENTS
+    departments: list[str] = Field(default_factory=list)
+    note: str | None = None
+
+
+class LeaveAnnouncementOut(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+    id: int
+    company_id: int
+    created_by_id: int
+    created_by_name: str | None = None
+    title: str
+    from_date: date
+    to_date: date
+    leave_type: str = "FULL"
+    target_scope: str = "COMPANY"
+    departments: list[str] = Field(default_factory=list)
+    note: str | None = None
+    days: float = 0
+    created_at: datetime
+
+
+class LeaveAnnouncementCreatedOut(LeaveAnnouncementOut):
+    notified_count: int = 0
+
+
 # ------------------------- EQUIPMENT (thiết bị) -------------------------
 class EquipmentBase(BaseModel):
     code: str | None = None

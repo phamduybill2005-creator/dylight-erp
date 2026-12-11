@@ -13,9 +13,18 @@ from app.config import settings
 from app.events import publish
 from app.database import get_db, vn_now
 from app.deps import get_current_user, require_roles
-from app.models import LeaveRequest, LeaveStatus, User, UserRole
+from app.models import LeaveAnnouncement, LeaveRequest, LeaveStatus, User, UserRole
 from app.notify import leadership_of, notify
-from app.schemas import LeaveCreate, LeaveCreatedOut, LeaveDecision, LeaveOut, StudentWeekSchedulePayload
+from app.schemas import (
+    LeaveAnnouncementCreate,
+    LeaveAnnouncementCreatedOut,
+    LeaveAnnouncementOut,
+    LeaveCreate,
+    LeaveCreatedOut,
+    LeaveDecision,
+    LeaveOut,
+    StudentWeekSchedulePayload,
+)
 from app.services.leave_zalo_service import LeaveZaloService, get_leave_zalo_service
 
 router = APIRouter(prefix="/leave", tags=["Nghỉ phép"])
@@ -289,6 +298,170 @@ def get_schedule_leaves(
         func.coalesce(LeaveRequest.decided_at, LeaveRequest.created_at).desc(),
         LeaveRequest.id.desc(),
     ).all()
+
+
+_ANNOUNCEMENT_LEAVE_TYPES = {"FULL", "MORNING", "AFTERNOON"}
+_ANNOUNCEMENT_SCOPES = {"COMPANY", "DEPARTMENTS"}
+
+
+def _norm_dept(value: str | None) -> str:
+    return " ".join((value or "").split()).casefold()
+
+
+def _split_user_depts(value: str | None) -> set[str]:
+    return {_norm_dept(part) for part in (value or "").split(",") if _norm_dept(part)}
+
+
+def _announcement_visible_to(rec: LeaveAnnouncement, user: User) -> bool:
+    if user.role in (UserRole.DIRECTOR, UserRole.ADMIN):
+        return True
+    if (rec.target_scope or "COMPANY").upper() == "COMPANY":
+        return True
+    user_depts = _split_user_depts(user.department)
+    target_depts = {_norm_dept(d) for d in (rec.departments or []) if _norm_dept(d)}
+    return bool(user_depts & target_depts)
+
+
+@router.get("/announcements", response_model=list[LeaveAnnouncementOut])
+def list_leave_announcements(
+    db: Session = Depends(get_db),
+    current: User = Depends(get_current_user),
+):
+    """Danh sách thông báo nghỉ phép chung.
+    Giám đốc & Admin xem toàn bộ; nhân sự khác xem thông báo cả công ty hoặc thuộc phòng ban của mình.
+    """
+    rows = (
+        db.query(LeaveAnnouncement)
+        .filter(LeaveAnnouncement.company_id == current.company_id)
+        .order_by(
+            LeaveAnnouncement.from_date.desc(),
+            LeaveAnnouncement.created_at.desc(),
+            LeaveAnnouncement.id.desc(),
+        )
+        .all()
+    )
+    return [r for r in rows if _announcement_visible_to(r, current)]
+
+
+@router.post("/announcements", response_model=LeaveAnnouncementCreatedOut, status_code=201)
+def create_leave_announcement(
+    payload: LeaveAnnouncementCreate,
+    db: Session = Depends(get_db),
+    current: User = Depends(require_roles(UserRole.DIRECTOR)),
+):
+    """Chỉ Giám đốc & Admin được gửi thông báo lịch nghỉ phép chung cho cả công ty hoặc từng phòng ban."""
+    title = " ".join((payload.title or "").split())
+    if not title:
+        raise HTTPException(400, "Vui lòng nhập tiêu đề / lý do nghỉ phép chung.")
+    if payload.to_date < payload.from_date:
+        raise HTTPException(400, "Ngày kết thúc phải sau hoặc bằng ngày bắt đầu.")
+
+    leave_type = (payload.leave_type or "FULL").upper()
+    if leave_type not in _ANNOUNCEMENT_LEAVE_TYPES:
+        raise HTTPException(400, "Thời gian nghỉ không hợp lệ.")
+
+    target_scope = (payload.target_scope or "COMPANY").upper()
+    if target_scope not in _ANNOUNCEMENT_SCOPES:
+        raise HTTPException(400, "Phạm vi áp dụng không hợp lệ.")
+
+    clean_depts: list[str] = []
+    if target_scope == "DEPARTMENTS":
+        seen: set[str] = set()
+        for raw in payload.departments or []:
+            cleaned = " ".join((raw or "").split())
+            norm = cleaned.casefold()
+            if cleaned and norm not in seen:
+                seen.add(norm)
+                clean_depts.append(cleaned)
+        if not clean_depts:
+            raise HTTPException(400, "Vui lòng chọn ít nhất một phòng ban.")
+
+    note = payload.note.strip() if payload.note and payload.note.strip() else None
+    rec = LeaveAnnouncement(
+        company_id=current.company_id,
+        created_by_id=current.id,
+        title=title,
+        from_date=payload.from_date,
+        to_date=payload.to_date,
+        leave_type=leave_type,
+        target_scope=target_scope,
+        departments=clean_depts,
+        note=note,
+    )
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+
+    active_users = (
+        db.query(User)
+        .filter(
+            User.company_id == current.company_id,
+            User.is_active == True,  # noqa: E712
+            User.is_approved == True,  # noqa: E712
+            User.id != current.id,
+        )
+        .order_by(User.id)
+        .all()
+    )
+    if target_scope == "COMPANY":
+        recipients = active_users
+        scope_label = "Cả công ty"
+    else:
+        target_set = {_norm_dept(d) for d in clean_depts}
+        recipients = [u for u in active_users if _split_user_depts(u.department) & target_set]
+        scope_label = ", ".join(clean_depts)
+
+    when_vi = (
+        f"{rec.from_date:%d/%m/%Y}"
+        if rec.from_date == rec.to_date
+        else f"{rec.from_date:%d/%m/%Y} – {rec.to_date:%d/%m/%Y}"
+    )
+    kind_vi = _LEAVE_TYPE_VI.get(rec.leave_type, "nghỉ cả ngày")
+    body_lines = [
+        f"Phạm vi: {scope_label}",
+        f"Thời gian: {when_vi} ({kind_vi})",
+    ]
+    if rec.note:
+        body_lines.append(f"Ghi chú: {rec.note}")
+    sent_count = notify(
+        db,
+        current.company_id,
+        recipients,
+        f"Thông báo nghỉ phép chung: {rec.title}",
+        "\n".join(body_lines),
+        sender_id=current.id,
+    )
+
+    log_activity(
+        db,
+        current,
+        "leave.announcement.create",
+        "leave_announcement",
+        rec.id,
+        f"{scope_label}: {rec.title} ({rec.from_date}→{rec.to_date})",
+    )
+    publish(current.company_id, "leave")
+
+    saved = LeaveAnnouncementOut.model_validate(rec)
+    return LeaveAnnouncementCreatedOut(**saved.model_dump(), notified_count=sent_count)
+
+
+@router.delete("/announcements/{announcement_id}")
+def delete_leave_announcement(
+    announcement_id: int,
+    db: Session = Depends(get_db),
+    current: User = Depends(require_roles(UserRole.DIRECTOR)),
+):
+    """Xóa thông báo nghỉ phép chung (chỉ Giám đốc & Admin)."""
+    rec = db.get(LeaveAnnouncement, announcement_id)
+    if not rec or rec.company_id != current.company_id:
+        raise HTTPException(404, "Không tìm thấy thông báo nghỉ phép chung.")
+    info = f"{rec.title} ({rec.from_date}→{rec.to_date})"
+    db.delete(rec)
+    db.commit()
+    log_activity(db, current, "leave.announcement.delete", "leave_announcement", announcement_id, info)
+    publish(current.company_id, "leave")
+    return {"message": "Đã xóa thông báo nghỉ phép chung."}
 
 
 @router.get("/{leave_id}", response_model=LeaveOut)

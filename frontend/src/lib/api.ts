@@ -5,7 +5,7 @@ import type { NotificationSendResult } from "./notification-send-result";
 import { leaveLoginPath } from "./leave-links";
 import type { AttendanceReconciliation, AttendanceReconciliationRow, AttendancePermissionPayload, AttendanceDayPermissionPayload, AttendanceForgotPunchPayload, AttendanceDataConfirmation, AttendanceSession } from "./types";
 
-import type { Role, Company, Invoice, KpiSummary, Project, ProjectProfit, User, Bid, Contract, Payment, Progress, ProjectItem, ProjectItemRating, Attendance, AttendanceSummary, Evaluation, Partner, SalaryConfig, Payroll, LeaveRequest, StudentWeekSchedulePayload, Equipment, EquipmentLog, ActivityLog, FinanceSummary, DebtRow, DesignDocument, Notification, Assignment, Colleague, EvaluationSummary, EvaluationOverviewRow, EvaluationMonthReview, PeerReview, PeerReviewKind, PeerReviewSummaryRow, PeerReviewDetails, YunattSyncResult, YunattPerson, YunattSyncStatus, Conversation, ChatMessage, ProgressHistory, ProjectEvaluation, ProjectEvaluationView, Department, Timesheet, DeletedProject, DeletedItem, OrgChartData, OrgChartOut } from "./types";
+import type { Role, Company, Invoice, KpiSummary, Project, ProjectProfit, User, Bid, Contract, Payment, Progress, ProjectItem, ProjectItemRating, Attendance, AttendanceSummary, Evaluation, Partner, SalaryConfig, Payroll, LeaveRequest, LeaveAnnouncement, LeaveAnnouncementCreatePayload, StudentWeekSchedulePayload, Equipment, EquipmentLog, ActivityLog, FinanceSummary, DebtRow, DesignDocument, Notification, Assignment, Colleague, EvaluationSummary, EvaluationOverviewRow, EvaluationMonthReview, PeerReview, PeerReviewKind, PeerReviewSummaryRow, PeerReviewDetails, YunattSyncResult, YunattPerson, YunattSyncStatus, Conversation, ChatMessage, ProgressHistory, ProjectEvaluation, ProjectEvaluationView, Department, Timesheet, DeletedProject, DeletedItem, OrgChartData, OrgChartOut } from "./types";
 import type { ProjectGroupHours } from "./bando-hours";
 
 export const API_BASE =
@@ -515,6 +515,14 @@ export const api = {
   },
   saveStudentWeekSchedule: (payload: StudentWeekSchedulePayload) =>
     request<LeaveRequest[]>("/leave/student-week-schedule", { method: "POST", body: JSON.stringify(payload) }),
+  leaveAnnouncements: () => request<LeaveAnnouncement[]>("/leave/announcements"),
+  createLeaveAnnouncement: (payload: LeaveAnnouncementCreatePayload) =>
+    request<LeaveAnnouncement & { notified_count?: number }>("/leave/announcements", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    }),
+  deleteLeaveAnnouncement: (id: number) =>
+    request<{ message: string }>(`/leave/announcements/${id}`, { method: "DELETE" }),
 
   // --- Thiết bị (Quản lý+) ---
   equipment: () => request<Equipment[]>("/equipment"),

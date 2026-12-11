@@ -499,6 +499,34 @@ export interface StudentWeekSchedulePayload {
   days: StudentDaySchedule[];
 }
 
+export type LeaveAnnouncementScope = "COMPANY" | "DEPARTMENTS";
+
+export interface LeaveAnnouncement {
+  id: number;
+  company_id: number;
+  created_by_id: number;
+  created_by_name?: string | null;
+  title: string;
+  from_date: string;
+  to_date: string;
+  leave_type: string;
+  target_scope: LeaveAnnouncementScope;
+  departments: string[];
+  note?: string | null;
+  days: number;
+  created_at: string;
+}
+
+export interface LeaveAnnouncementCreatePayload {
+  title: string;
+  from_date: string;
+  to_date: string;
+  leave_type: "FULL" | "MORNING" | "AFTERNOON";
+  target_scope: LeaveAnnouncementScope;
+  departments: string[];
+  note?: string | null;
+}
+
 // Thiết bị
 export interface Equipment {
   id: number; company_id: number; code?: string | null; name: string;
