@@ -36,7 +36,7 @@ import StudentScheduleModal from "@/components/student-schedule-modal";
 import { useAutoRefresh } from "@/lib/use-auto-refresh";
 import { api } from "@/lib/api";
 import { isManagerUp } from "@/lib/roles";
-import { getApprovedLeavesForDate, isStudentWeekLocked, resolveLatestApprovedLeave } from "@/lib/schedule-helpers";
+import { canScheduleForOthers, getApprovedLeavesForDate, isStudentWeekLocked, resolveLatestApprovedLeave } from "@/lib/schedule-helpers";
 import { dateLocal, formatDate, todayLocal } from "@/lib/format";
 import type { LeaveRequest, User } from "@/lib/types";
 
@@ -191,6 +191,8 @@ export default function WorkSchedulePage() {
   const [studentModalOpen, setStudentModalOpen] = useState(false);
   const [modalStudentUserId, setModalStudentUserId] = useState<number | undefined>();
   const [modalStudentDate, setModalStudentDate] = useState<Date | undefined>();
+  const canScheduleCell = me && selectedCell &&
+    (me.id === selectedCell.user.id || canScheduleForOthers(me.role));
 
   // Nạp danh sách nhân sự (CHỈ NHÂN VIÊN ĐANG LÀM VIỆC)
   useEffect(() => {
@@ -531,6 +533,7 @@ export default function WorkSchedulePage() {
           <div className="flex shrink-0 items-center gap-1.5">
             {/* Nút Đăng ký lịch sinh viên */}
             <button
+              disabled={loading || !me}
               onClick={() => {
                 setModalStudentUserId(me?.id);
                 setModalStudentDate(currentDate);
@@ -996,7 +999,7 @@ export default function WorkSchedulePage() {
                     <div />
                   )}
                   <div className="flex items-center gap-2">
-                    <button
+                    {canScheduleCell && <button
                       onClick={() => {
                         const targetUser = selectedCell.user;
                         const targetDate = new Date(selectedCell.dateStr);
@@ -1010,7 +1013,7 @@ export default function WorkSchedulePage() {
                     >
                       <AcademicCapIcon className="h-3.5 w-3.5" />
                       <span>Đăng ký lịch tuần</span>
-                    </button>
+                    </button>}
                     <button
                       onClick={() => setSelectedCell(null)}
                       className="rounded-lg bg-ink px-4 py-1.5 text-xs font-semibold text-white hover:bg-slate-800 transition"
@@ -1042,7 +1045,7 @@ export default function WorkSchedulePage() {
                 </div>
 
                 <div className="mt-2 flex items-center justify-between border-t border-line pt-3">
-                  <button
+                  {canScheduleCell && <button
                     onClick={() => {
                       const targetUser = selectedCell.user;
                       const targetDate = new Date(selectedCell.dateStr);
@@ -1056,7 +1059,7 @@ export default function WorkSchedulePage() {
                   >
                     <AcademicCapIcon className="h-3.5 w-3.5" />
                     <span>Đăng ký lịch tuần SV</span>
-                  </button>
+                  </button>}
 
                   <div className="flex items-center gap-2">
                     <button
@@ -1098,7 +1101,7 @@ export default function WorkSchedulePage() {
       )}
 
       {/* ==================== MODAL ĐĂNG KÝ LỊCH TUẦN CHO SINH VIÊN ==================== */}
-      <StudentScheduleModal
+      {studentModalOpen && me && <StudentScheduleModal
         isOpen={studentModalOpen}
         onClose={() => setStudentModalOpen(false)}
         users={users}
@@ -1109,7 +1112,7 @@ export default function WorkSchedulePage() {
         onSaved={(_updated) => {
           loadLeaves();
         }}
-      />
+      />}
     </AppShell>
   );
 }

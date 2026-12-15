@@ -1,5 +1,10 @@
 import type { LeaveRequest, Role } from "./types";
 
+/** Khớp quyền đăng ký hộ tại POST /leave/student-week-schedule. */
+export function canScheduleForOthers(role: Role | undefined): boolean {
+  return role === "ADMIN" || role === "DIRECTOR" || role === "MANAGER";
+}
+
 /**
  * Lấy mốc thời gian xét duyệt hoặc tạo mới của đơn nghỉ.
  * Đơn nào được duyệt sau cùng (decided_at mới hơn) sẽ có timestamp cao hơn.

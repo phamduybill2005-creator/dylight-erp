@@ -12,9 +12,8 @@ import {
   LockClosedIcon,
 } from "@heroicons/react/24/outline";
 import { api } from "@/lib/api";
-import { isManagerUp } from "@/lib/roles";
 import { dateLocal, formatDate } from "@/lib/format";
-import { isStudentWeekLocked, resolveLatestApprovedLeave } from "@/lib/schedule-helpers";
+import { canScheduleForOthers, isStudentWeekLocked, resolveLatestApprovedLeave } from "@/lib/schedule-helpers";
 import type { LeaveRequest, StudentDaySchedule, StudentShift, User } from "@/lib/types";
 
 interface StudentScheduleModalProps {
@@ -102,11 +101,11 @@ export default function StudentScheduleModal({
   existingLeaves,
   onSaved,
 }: StudentScheduleModalProps) {
-  const isManager = currentUser ? isManagerUp(currentUser.role) || currentUser.role === "ADMIN" : false;
-
-  const [selectedUserId, setSelectedUserId] = useState<number>(
-    initialUserId || currentUser?.id || (users[0]?.id ?? 0)
-  );
+  const canChooseUser = canScheduleForOthers(currentUser?.role);
+  const [chosenUserId, setChosenUserId] = useState<number>();
+  const selectedUserId = canChooseUser
+    ? chosenUserId ?? initialUserId ?? currentUser?.id
+    : currentUser?.id;
   const [currentWeekDate, setCurrentWeekDate] = useState<Date>(
     initialDate ? new Date(initialDate) : new Date()
   );
@@ -153,7 +152,7 @@ export default function StudentScheduleModal({
 
   // Đồng bộ lịch hiện tại của user trong tuần đang chọn
   useEffect(() => {
-    if (!isOpen) return;
+    if (!isOpen || selectedUserId == null) return;
     const initialMap: Record<string, { shift: StudentShift; reason: string }> = {};
 
     weekDays.forEach((w) => {
@@ -200,7 +199,7 @@ export default function StudentScheduleModal({
     setSuccessMsg("");
   }, [isOpen, selectedUserId, weekDays, existingLeaves]);
 
-  if (!isOpen) return null;
+  if (!isOpen || !currentUser || selectedUserId == null) return null;
 
   const handlePrevWeek = () => {
     const d = new Date(currentWeekDate);
@@ -266,7 +265,8 @@ export default function StudentScheduleModal({
       });
 
       const updated = await api.saveStudentWeekSchedule({
-        user_id: selectedUserId,
+        // Tự đăng ký: backend lấy đúng tài khoản từ phiên đăng nhập.
+        ...(canChooseUser && selectedUserId !== currentUser.id ? { user_id: selectedUserId } : {}),
         days: daysPayload,
       });
 
@@ -323,10 +323,10 @@ export default function StudentScheduleModal({
             <label className="text-xs font-semibold text-muted whitespace-nowrap">
               Nhân sự / Sinh viên:
             </label>
-            {isManager ? (
+            {canChooseUser ? (
               <select
                 value={selectedUserId}
-                onChange={(e) => setSelectedUserId(Number(e.target.value))}
+                onChange={(e) => setChosenUserId(Number(e.target.value))}
                 className="flex-1 rounded-lg border border-line bg-white px-2.5 py-1.5 text-xs font-bold text-ink outline-none focus:border-steel"
               >
                 {users.map((u) => (
